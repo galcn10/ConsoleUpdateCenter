@@ -1,7 +1,7 @@
 Id: galcn10_ConsoleUpdateCenter
 Name: Console Update Center
 Author: galcn10
-Version: 1.0.0
+Version: 1.1.0
 Module: ConsoleUpdateCenter.dll
 Type: GenericPlugin
 Icon: icon.png

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -28,6 +29,9 @@ namespace ConsoleUpdateCenter.UI
         /// <summary>Mostrar la descripción siempre (filas informativas que no se pueden seleccionar).</summary>
         public bool AlwaysDesc;
 
+        /// <summary>Fila solo informativa (no se pulsa): más apagada que las demás.</summary>
+        public bool Info;
+
         public Action Execute;
     }
 
@@ -47,6 +51,8 @@ namespace ConsoleUpdateCenter.UI
         public string BigIcon = "download";
         public Color? BigIconColor;
         public string Title;
+        /// <summary>Cabecera de una sola línea y alto fijo (pantallas que se refrescan solas).</summary>
+        public bool FixedHeader;
         public List<KeyValuePair<string, Brush>> Chips = new List<KeyValuePair<string, Brush>>();
         public string Message;
 
@@ -94,6 +100,14 @@ namespace ConsoleUpdateCenter.UI
         }
 
         // Colores del logo
+        /// <summary>Animaciones del panel (ajuste «Animaciones del panel»).</summary>
+        public static bool Animations = true;
+
+        /// <summary>Movimiento reducido: solo fundidos cortos, sin desplazamientos ni zoom.</summary>
+        public static bool Reduced;
+
+        private static bool Moving => Animations && !Reduced;
+
         public static readonly Color Brand1 = Color.FromRgb(0x2E, 0xD4, 0xAA);
         public static readonly Color Brand2 = Color.FromRgb(0x3A, 0x86, 0xFF);
         private static readonly Brush SelBrandBrush = MakeSel();
@@ -142,6 +156,12 @@ namespace ConsoleUpdateCenter.UI
         private TextBlock clockText;
         private ScrollViewer scroller;
         private StackPanel content;
+
+        // Píldora de cristal que se desliza hasta el elemento enfocado (como en Console Overlay 1.4.0)
+        private Grid pillLayer;
+        private Border pill;
+        private ScaleTransform pillScale;
+        private bool pillPlaced;
         private readonly List<RowView> views = new List<RowView>();
         private readonly Dictionary<int, int> lastInGroup = new Dictionary<int, int>();
         private ScreenPage page;
@@ -277,6 +297,7 @@ namespace ConsoleUpdateCenter.UI
         private static readonly IEasingFunction EaseOutExpo = Freeze(new ExponentialEase { EasingMode = EasingMode.EaseOut, Exponent = 6 });
         private static readonly IEasingFunction EaseInExpo = Freeze(new ExponentialEase { EasingMode = EasingMode.EaseIn, Exponent = 4 });
         private static readonly IEasingFunction EaseOutBack = Freeze(new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.45 });
+        private static readonly IEasingFunction EaseOutCubic = Freeze(new CubicEase { EasingMode = EasingMode.EaseOut });
 
         private static IEasingFunction Freeze(EasingFunctionBase e)
         {
@@ -304,6 +325,18 @@ namespace ConsoleUpdateCenter.UI
         /// <summary>Entrada: se oscurece Playnite, el panel llega desde el borde y se enciende el brillo de color.</summary>
         private void AnimateOpen()
         {
+            if (!Animations)
+            {
+                return;
+            }
+
+            if (Reduced)
+            {
+                dim.BeginAnimation(OpacityProperty, Anim(0, 1, 160));
+                panel.BeginAnimation(OpacityProperty, Anim(0, 1, 160));
+                return;
+            }
+
             dim.BeginAnimation(OpacityProperty, Anim(0, 1, 260, 0, EaseOutExpo));
             panel.BeginAnimation(OpacityProperty, Anim(0, 1, 160));
             slide.BeginAnimation(TranslateTransform.XProperty, Anim(panel.Width, 0, 460));
@@ -338,23 +371,38 @@ namespace ConsoleUpdateCenter.UI
                 }
             }
 
+            if (!Animations)
+            {
+                return;
+            }
+
+            // Mismos tiempos que Console Overlay 1.4.0: 24 ms entre elementos y 18 px de recorrido desde la izquierda
             var start = opening ? 140 : 0;
-            var step = Math.Max(14, Math.Min(32, 520 / Math.Max(1, items.Count)));
             for (int i = 0; i < items.Count; i++)
             {
                 var el = items[i];
-                var delay = start + i * step;
+                var delay = Reduced ? 0 : start + i * 24;
                 var isTile = el is Border b && b.Width > 0 && b.Width < 200;
                 GetTransforms(el, out var scale, out var move);
 
                 el.Opacity = 0;
-                el.BeginAnimation(OpacityProperty, Anim(0, 1, 280, delay));
-                move.BeginAnimation(TranslateTransform.YProperty, Anim(isTile ? 14 : 22, 0, 420, delay));
+                el.BeginAnimation(OpacityProperty, Anim(0, 1, Reduced ? 160 : 260, delay, EaseOutCubic));
+                if (Reduced)
+                {
+                    continue;
+                }
+
+                move.BeginAnimation(TranslateTransform.XProperty, Anim(-18, 0, 320, delay, EaseOutCubic));
                 if (isTile)
                 {
-                    scale.BeginAnimation(ScaleTransform.ScaleXProperty, Anim(0.82, 1, 480, delay, EaseOutBack));
-                    scale.BeginAnimation(ScaleTransform.ScaleYProperty, Anim(0.82, 1, 480, delay, EaseOutBack));
+                    scale.BeginAnimation(ScaleTransform.ScaleXProperty, Anim(0.9, 1, 380, delay, EaseOutBack));
+                    scale.BeginAnimation(ScaleTransform.ScaleYProperty, Anim(0.9, 1, 380, delay, EaseOutBack));
                 }
+            }
+
+            if (Reduced)
+            {
+                return;
             }
 
             // La insignia o miniatura de la cabecera entra con un pequeño rebote
@@ -383,29 +431,118 @@ namespace ConsoleUpdateCenter.UI
             el.RenderTransform = new TransformGroup { Children = { scale, move } };
         }
 
-        /// <summary>Al cambiar de fila, la nueva hace un pequeño "pop".</summary>
-        private void Pop(int index)
+        /// <summary>
+        /// El elemento enfocado crece un poco (3 % las filas, 5 % los iconos) y la píldora con él; el resto vuelve a su tamaño.
+        /// </summary>
+        private void ApplyZoom(bool animate)
         {
-            if (index < 0 || index >= views.Count)
+            var zoom = Moving;
+            for (int i = 0; i < views.Count; i++)
+            {
+                var v = views[i];
+                GetTransforms(v.Box, out var scale, out _);
+                var to = i == selected && zoom ? (v.Horizontal ? 1.05 : 1.03) : 1.0;
+                SetScale(scale, to, animate && zoom);
+            }
+
+            if (pillScale != null)
+            {
+                var sel = selected >= 0 && selected < views.Count ? views[selected] : null;
+                var to = sel != null && zoom ? (sel.Horizontal ? 1.05 : 1.03) : 1.0;
+                SetScale(pillScale, to, animate && zoom);
+            }
+        }
+
+        private static void SetScale(ScaleTransform scale, double to, bool animate)
+        {
+            if (animate)
+            {
+                if (Math.Abs(scale.ScaleX - to) < 0.001)
+                {
+                    return;
+                }
+
+                var a = Anim(null, to, 150, 0, EaseOutCubic);
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, a);
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, a);
+            }
+            else
+            {
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                scale.ScaleX = to;
+                scale.ScaleY = to;
+            }
+        }
+
+        /// <summary>
+        /// Lleva la píldora al elemento enfocado. Se usa la posición de maqueta (sin las transformaciones de las animaciones),
+        /// así no se desvía mientras las filas entran.
+        /// </summary>
+        private void MovePill(bool animate)
+        {
+            if (pill == null || pillLayer == null)
             {
                 return;
             }
 
-            GetTransforms(views[index].Box, out var scale, out _);
-            var from = views[index].Horizontal ? 0.9 : 0.97;
-            scale.BeginAnimation(ScaleTransform.ScaleXProperty, Anim(from, 1, 260, 0, EaseOutBack));
-            scale.BeginAnimation(ScaleTransform.ScaleYProperty, Anim(from, 1, 260, 0, EaseOutBack));
+            var sel = selected >= 0 && selected < views.Count ? views[selected] : null;
+            if (sel == null || !sel.Box.IsLoaded || sel.Box.ActualWidth <= 0)
+            {
+                return; // todavía sin maquetar: se coloca cuando termine (SetPage)
+            }
+
+            try
+            {
+                var parent = VisualTreeHelper.GetParent(sel.Box) as UIElement;
+                var slot = LayoutInformation.GetLayoutSlot(sel.Box);
+                var m = sel.Box.Margin;
+                var origin = parent != null
+                    ? parent.TranslatePoint(new Point(slot.X + m.Left, slot.Y + m.Top), pillLayer)
+                    : new Point(slot.X, slot.Y);
+
+                pill.CornerRadius = sel.Box.CornerRadius;
+                var anim = animate && pillPlaced && Animations;
+                var dur = Reduced ? 90 : 160;
+                SetLen(pill, Canvas.LeftProperty, origin.X, anim, dur);
+                SetLen(pill, Canvas.TopProperty, origin.Y, anim, dur);
+                SetLen(pill, WidthProperty, sel.Box.ActualWidth, anim, dur);
+                SetLen(pill, HeightProperty, sel.Box.ActualHeight, anim, dur);
+                pillPlaced = true;
+            }
+            catch
+            {
+            }
+        }
+
+        private static void SetLen(UIElement el, DependencyProperty p, double to, bool animate, int ms)
+        {
+            if (animate)
+            {
+                var cur = (double)el.GetValue(p);
+                if (!double.IsNaN(cur) && Math.Abs(cur - to) < 0.01)
+                {
+                    return;
+                }
+
+                el.BeginAnimation(p, Anim(null, to, ms, 0, EaseOutCubic));
+            }
+            else
+            {
+                el.BeginAnimation(p, null);
+                el.SetValue(p, to);
+            }
         }
 
         /// <summary>Salida: el panel se va por donde vino y Playnite se aclara.</summary>
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
         {
-            if (!closingAnimated && IsLoaded)
+            if (!closingAnimated && IsLoaded && Animations)
             {
                 e.Cancel = true;
                 closingAnimated = true;
 
-                var outAnim = Anim(null, panel.Width + 40, 240, 0, EaseInExpo);
+                var outAnim = Anim(null, Reduced ? 0 : panel.Width + 40, Reduced ? 160 : 240, 0, EaseInExpo);
                 outAnim.Completed += (_, __) => Dispatcher.BeginInvoke(new Action(Close));
                 slide.BeginAnimation(TranslateTransform.XProperty, outAnim);
                 dim.BeginAnimation(OpacityProperty, Anim(null, 0, 240, 0, EaseInExpo));
@@ -521,6 +658,14 @@ namespace ConsoleUpdateCenter.UI
             if (!samePage && built is Grid builtGrid)
             {
                 AnimateContentIn(builtGrid, firstPage);
+
+                // Pantalla nueva (ficha, notas, launchers): entra desde la derecha, como en Console Overlay
+                if (!firstPage && Moving)
+                {
+                    var enter = new TranslateTransform(44, 0);
+                    built.RenderTransform = enter;
+                    enter.BeginAnimation(TranslateTransform.XProperty, Anim(44, 0, 300, 0, EaseOutCubic));
+                }
             }
 
             firstPage = false;
@@ -539,6 +684,27 @@ namespace ConsoleUpdateCenter.UI
 
             selected = idx;
             Paint();
+
+            // La píldora necesita la maqueta hecha para saber dónde está el elemento enfocado
+            var fresh = !samePage;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                MovePill(false);
+                if (pill == null)
+                {
+                    return;
+                }
+
+                if (fresh && Animations && selected >= 0)
+                {
+                    pill.BeginAnimation(OpacityProperty, Anim(0, 1, Reduced ? 160 : 260, Reduced ? 0 : 140 + 24 * Math.Max(0, selected), EaseOutCubic));
+                }
+                else
+                {
+                    pill.BeginAnimation(OpacityProperty, null);
+                    pill.Opacity = selected >= 0 ? 1 : 0;
+                }
+            }), DispatcherPriority.Loaded);
 
             if (samePage && scroller != null)
             {
@@ -604,7 +770,39 @@ namespace ConsoleUpdateCenter.UI
 
             // Datos y mensaje
             var info = new StackPanel { Margin = new Thickness(0, 16, 0, 12) };
-            if (page.Chips.Count > 0)
+            if (page.FixedHeader)
+            {
+                // Una sola línea de alto fijo: aunque aparezca o desaparezca una pastilla (velocidad, «descargando»…)
+                // o cambie el mensaje, el contenido de debajo no salta en cada refresco
+                var line = new DockPanel { Height = 44, LastChildFill = true, ClipToBounds = true };
+                var chipRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                foreach (var c in page.Chips)
+                {
+                    var chip = Look.Chip(c.Key, c.Value);
+                    if (chip.Child is TextBlock tb)
+                    {
+                        tb.FontSize = 18;
+                    }
+
+                    chip.Padding = new Thickness(14, 5, 14, 6);
+                    chip.Margin = new Thickness(0, 0, 8, 0);
+                    chipRow.Children.Add(chip);
+                }
+
+                DockPanel.SetDock(chipRow, Dock.Left);
+                line.Children.Add(chipRow);
+                line.Children.Add(new TextBlock
+                {
+                    Text = Look.Pad(page.Message ?? string.Empty),
+                    FontSize = 19,
+                    Foreground = Look.MutedBrush,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(4, 0, 0, 0)
+                });
+                info.Children.Add(line);
+            }
+            else if (page.Chips.Count > 0)
             {
                 var chips = new WrapPanel();
                 foreach (var c in page.Chips)
@@ -623,7 +821,7 @@ namespace ConsoleUpdateCenter.UI
                 info.Children.Add(chips);
             }
 
-            if (!string.IsNullOrEmpty(page.Message))
+            if (!page.FixedHeader && !string.IsNullOrEmpty(page.Message))
             {
                 var msg = new TextBlock
                 {
@@ -715,9 +913,27 @@ namespace ConsoleUpdateCenter.UI
                 }
             }
 
+            // Capa de la píldora: detrás de las filas, dentro del desplazamiento (se mueve con ellas)
+            pill = new Border
+            {
+                Background = SelBrandBrush,
+                CornerRadius = new CornerRadius(20),
+                IsHitTestVisible = false,
+                Opacity = 0,
+                RenderTransformOrigin = new Point(0.5, 0.5)
+            };
+            pillScale = new ScaleTransform(1, 1);
+            pill.RenderTransform = pillScale;
+            pillPlaced = false;
+            var pillCanvas = new Canvas { IsHitTestVisible = false };
+            pillCanvas.Children.Add(pill);
+            pillLayer = new Grid();
+            pillLayer.Children.Add(pillCanvas);
+            pillLayer.Children.Add(content);
+
             scroller = new ScrollViewer
             {
-                Content = content,
+                Content = pillLayer,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 Focusable = false
@@ -728,6 +944,9 @@ namespace ConsoleUpdateCenter.UI
         private FrameworkElement BuildLongText()
         {
             content = null;
+            pill = null;
+            pillLayer = null;
+            pillScale = null;
             var stack = new StackPanel();
             if (!string.IsNullOrEmpty(page.LongTextNote))
             {
@@ -779,7 +998,7 @@ namespace ConsoleUpdateCenter.UI
                 BorderBrush = Look.GlassEdge,
                 Height = RowHeight,
                 Cursor = Cursors.Hand,
-                Opacity = row.Enabled || row.AlwaysDesc ? 1.0 : 0.5
+                Opacity = row.Info ? 0.62 : (row.Enabled || row.AlwaysDesc ? 1.0 : 0.5)
             };
 
             var g = new Grid();
@@ -980,7 +1199,7 @@ namespace ConsoleUpdateCenter.UI
             };
         }
 
-        private void Paint()
+        private void Paint(bool animate = false)
         {
             foreach (var v in views.Where(x => x.Caption != null))
             {
@@ -993,7 +1212,8 @@ namespace ConsoleUpdateCenter.UI
                 var sel = i == selected;
                 var color = v.Row.Color ?? Look.ActionColor(v.Row.Icon);
 
-                v.Box.Background = sel ? SelBrandBrush : Look.RowBrush;
+                // El fondo del elemento enfocado lo pone la píldora deslizante (si la página la tiene)
+                v.Box.Background = sel ? (pill != null ? (Brush)Brushes.Transparent : SelBrandBrush) : Look.RowBrush;
                 if (!color.HasValue)
                 {
                     v.Badge.Background = Look.BadgeBrush;
@@ -1020,6 +1240,9 @@ namespace ConsoleUpdateCenter.UI
                     v.Caption.Text = Look.Pad(v.Row.Desc ?? v.Row.Text ?? string.Empty);
                 }
             }
+
+            ApplyZoom(animate);
+            MovePill(animate);
         }
 
         private static void SetIconStroke(FrameworkElement icon, Brush brush)
@@ -1079,11 +1302,7 @@ namespace ConsoleUpdateCenter.UI
                 lastInGroup[views[index].Group] = index;
             }
 
-            Paint();
-            if (changed)
-            {
-                Pop(index);
-            }
+            Paint(changed);
 
             EnsureVisible(index);
         }

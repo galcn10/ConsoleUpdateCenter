@@ -12,17 +12,19 @@ Del autor de [Console Overlay](https://github.com/galcn10/ConsoleOverlay): misma
 
 ## Funciones
 
-- **Panel Descargas** (botón **Guía** en la pantalla de inicio): un panel lateral de cristal, como el centro de control de una consola, con Playnite oscurecido detrás. Actualizaciones pendientes, barras de progreso, velocidad y tiempo restante, y una acción para que todos los launchers busquen actualizaciones.
-- **Se abre en el juego en el que estás**: si el foco está en una carátula o en la ficha de un juego, el panel empieza por ese juego; desde el hub o los menús muestra todas las descargas.
-- **Ficha de cada juego**: estado, tamaño, *Buscar actualización*, *Novedades del parche* (Steam), *Validar archivos* (Steam) y acceso a su launcher.
+- **Panel Descargas** (botón **Guía** fuera de los juegos): un panel lateral de cristal, como el centro de control de una consola, con Playnite oscurecido detrás. Actualizaciones pendientes, barras de progreso en directo, velocidad y tiempo restante, y una acción para que todos los launchers busquen actualizaciones.
+- **Se abre en el juego en el que estás**: si el foco está en una carátula o en la ficha de un juego, el panel empieza por ese juego; en la pantalla de inicio sin juego seleccionado muestra todas las descargas.
+- **Ficha de cada juego**: estado, tamaño, *Buscar actualización*, *Novedades del parche* (Steam), *Validar archivos* (Steam), *Gestionar en Steam* mientras se descarga y acceso a su launcher.
+- **Progreso de Steam en directo** con el panel abierto, y **pausar / reanudar** todas las descargas de Steam con una pulsación.
 - **Novedades del parche en tu idioma**: la traducción oficial de Steam si el estudio la publicó; si no, Google Translate (se puede desactivar).
 - **Funciona con cualquier tema**: al seleccionar un juego con actualización aparece un aviso de cristal. No hay que tocar el tema.
 - **Avisos de "Actualización completada"**, como en una consola. Si estás jugando, esperan a que vuelvas.
 - **Pregunta antes de iniciar** un juego con actualización pendiente: *Actualizar primero* / *Jugar igualmente*.
 - **Apagar o suspender al terminar las descargas**, con una cuenta atrás que se puede cancelar.
+- **Aviso de versión nueva**: una vez al día consulta GitHub y ofrece *Descargar e instalar* (Playnite muestra su propia ventana de instalación).
 - **Aviso de falta de espacio** cuando una actualización no cabe en el disco del juego.
 - **Arregla los "solo al iniciar"**: pasa esos juegos de Steam a *Mantener siempre actualizado* en un paso (se guarda copia de seguridad de cada ajuste).
-- Aspecto propio (el verde agua y azul del logo) para no confundirse con Console Overlay, iconos de botones según tu mando (Xbox, PlayStation, Nintendo) y 15 idiomas.
+- Aspecto propio (el verde agua y azul del logo) con el mismo movimiento que Console Overlay 1.4.0 (píldora deslizante, zoom suave, ajuste de *Movimiento reducido*), iconos de botones según tu mando (Xbox, PlayStation, Nintendo) y 15 idiomas.
 
 ## Plataformas
 
@@ -37,8 +39,8 @@ El plugin nunca descarga parches por su cuenta: siempre deja que lo haga cada la
 
 ## Mando
 
-- **Guía** (botón PS / Xbox) sobre un juego (su carátula o su ficha) abre el panel Descargas de ese juego. En el hub o en los menús no hace nada; el panel completo está en el menú principal.
-- Con un juego abierto nunca reacciona, aunque hayas vuelto a Playnite con Console Overlay: ahí Guía te devuelve al juego.
+- **Guía** (botón PS / Xbox) sobre un juego (su carátula o su ficha) abre el panel Descargas de ese juego. En la pantalla de inicio sin juego seleccionado abre el panel con todas las descargas. Con un menú, la búsqueda o los ajustes de Playnite abiertos no hace nada.
+- Con un juego abierto nunca reacciona, aunque hayas vuelto a Playnite con Console Overlay: ahí Guía te devuelve al juego. Desde el menú de Console Overlay, **Start** abre Descargas por encima; con el juego abierto se ocultan las acciones que reiniciarían el launcher.
 - En los ajustes puedes elegir otro botón (mantener R3, L3, Select, Guía, o L1 + R1).
 
 **A tener en cuenta**
@@ -91,19 +93,23 @@ Como actúa sobre otros programas, esto es exactamente lo que hace:
 | Detectar descargas de Epic | Lee (solo lectura) los manifiestos `.item` del launcher | Descargas a medias |
 | Buscar actualizaciones | Cierra el launcher con normalidad y lo vuelve a abrir en silencio (`steam -shutdown` / `-silent`, Epic `-silent`, GOG Galaxy minimizado) | Que el launcher compruebe y descargue |
 | Validar archivos | Abre `steam://validate/<appid>` | Lo hace Steam, no el plugin |
+| Progreso en directo | Lee (solo lectura) `logs\content_log.txt` de Steam: inicio de la descarga y velocidad | Que el progreso y la velocidad no parezcan atascados |
+| Pausar / reanudar descargas | Cierra Steam con normalidad (`-shutdown`) y lo vuelve a abrir en silencio (`-silent`) | Solo si lo eliges |
 | "Mantener siempre actualizado" | Cambia `AutoUpdateBehavior` en el `.acf` de los juegos que elijas, con Steam cerrado y copia de seguridad previa | Arreglar los "solo al iniciar" |
 | Novedades del parche | Consulta la API pública de eventos de Steam | Mostrar las notas del parche |
 | Traducción | Envía el texto de las notas a Google Translate, solo si no hay traducción oficial y la opción está activa | Leerlas en tu idioma |
+| Aviso de versión nueva | Lee una vez al día el `installer.yaml` de este repositorio; descarga el `.pext` solo si eliges *Descargar e instalar* | Actualizar sin el navegador de complementos (se puede desactivar) |
 | Etiquetas | Añade la etiqueta que configures a los juegos con actualización (desactivado por defecto) | Filtrar en Playnite |
 | Apagar / suspender | `shutdown /s` o la llamada estándar de suspensión, tras una cuenta atrás que puedes cancelar | Solo si lo eliges en el panel |
 
-No descarga parches, no recoge datos, no toca los archivos de los juegos y no envía nada salvo las dos consultas anteriores. Todo lo que guarda está en su carpeta de datos.
+No descarga parches, no recoge datos, no toca los archivos de los juegos y no envía nada salvo las consultas anteriores. Todo lo que guarda está en su carpeta de datos.
 
 ## Limitaciones conocidas
 
 - GOG Galaxy y Xbox / Microsoft Store no publican el estado de sus actualizaciones: el plugin solo puede pedir al launcher que compruebe.
 - Epic solo muestra las descargas que ya empezaron.
 - Para buscar actualizaciones hay que reiniciar el launcher; con un juego abierto el plugin no lo hace y te pide que lo cierres primero.
+- Steam no deja pausar un solo juego desde fuera: *Pausar descargas* las pausa todas; para uno solo, *Gestionar en Steam*.
 - Las notas del parche dependen de lo que publique cada estudio en Steam.
 
 ## Compilar desde el código

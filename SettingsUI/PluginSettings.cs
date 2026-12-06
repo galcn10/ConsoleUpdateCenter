@@ -73,6 +73,18 @@ namespace ConsoleUpdateCenter.SettingsUI
         public string AccentMode { get; set; } = "theme";
 
         public bool DiagnosticMode { get; set; } = false;
+
+        /// <summary>Guía (o el atajo elegido) en el hub, sin juego con el foco: abre el panel general de Descargas.</summary>
+        public bool OpenOnHome { get; set; } = true;
+
+        /// <summary>Animaciones del panel (apertura, píldora deslizante, entrada escalonada).</summary>
+        public bool Animations { get; set; } = true;
+
+        /// <summary>Movimiento reducido: sin desplazamientos ni zoom, solo fundidos cortos.</summary>
+        public bool ReducedMotion { get; set; } = false;
+
+        /// <summary>Aviso de versión nueva del plugin con descarga directa (una consulta diaria a GitHub).</summary>
+        public bool CheckForUpdates { get; set; } = true;
     }
 
     public class SettingsViewModel : ObservableBase, ISettings

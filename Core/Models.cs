@@ -46,6 +46,12 @@ namespace ConsoleUpdateCenter.Core
         /// <summary>Velocidad de descarga estimada (bytes/s), 0 si no se conoce.</summary>
         public double BytesPerSecond { get; set; }
 
+        /// <summary>
+        /// Velocidad que informa el propio launcher (bytes/s, registro de Steam): 0 = no está descargando (por ejemplo,
+        /// instalando lo ya descargado); -1 = el launcher no la da y se calcula.
+        /// </summary>
+        public double LauncherRate { get; set; } = -1;
+
         /// <summary>Espacio libre en el disco del juego (bytes), -1 si no se conoce.</summary>
         public long FreeBytes { get; set; } = -1;
 

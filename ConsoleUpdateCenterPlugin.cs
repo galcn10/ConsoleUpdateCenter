@@ -26,7 +26,7 @@ namespace ConsoleUpdateCenter
     public class ConsoleUpdateCenterPlugin : GenericPlugin
     {
         private const string SourceName = "ConsoleUpdateCenter";
-        private const string Version = "1.0.0";
+        private const string Version = "1.1.0";
 
         private readonly SettingsViewModel settingsVm;
         private readonly UpdateService service;
@@ -40,6 +40,11 @@ namespace ConsoleUpdateCenter
         private DispatcherTimer selectionDebounce;
         private CoverBadgeInjector badgeInjector;
         private Game selectedGame;
+
+        // Aviso de versión nueva con descarga directa: la misma clase que usa Console Overlay (Core/UpdateNotifier.cs).
+        private UpdateNotifier updateNotifier;
+        private const string ManifestUrl = "https://raw.githubusercontent.com/galcn10/ConsoleUpdateCenter/main/installer.yaml";
+        private const string ReleasesUrl = "https://github.com/galcn10/ConsoleUpdateCenter/releases/latest";
 
         public override Guid Id { get; } = Guid.Parse("6f3c2a7e-4b1d-4e8a-9c55-2d7f0b9a1e63");
 
@@ -70,6 +75,7 @@ namespace ConsoleUpdateCenter
             Loc.Init(data, Settings.Language);
 
             service = new UpdateService(api, () => settingsVm.Settings, data);
+            service.PanelOpen = () => DownloadsWindow.Open != null;
             Theme = new ThemeBridge(() => OpenDownloads(false), UpdateAll);
 
             AddSettingsSupport(new AddSettingsSupportArgs
@@ -118,10 +124,58 @@ namespace ConsoleUpdateCenter
             service.PowerReady += OnPowerReady;
 
             service.Start();
+            StartUpdateCheck();
+        }
+
+        private void StartUpdateCheck()
+        {
+            try
+            {
+                if (updateNotifier != null)
+                {
+                    return;
+                }
+
+                updateNotifier = new UpdateNotifier(new UpdateNotifier.Options
+                {
+                    AddonId = "galcn10_ConsoleUpdateCenter",
+                    DisplayName = "Console Update Center",
+                    Installed = System.Version.Parse(Version),
+                    ManifestUrl = ManifestUrl,
+                    ReleasesUrl = ReleasesUrl,
+                    DataDir = GetPluginUserDataPath(),
+                    Enabled = () => Settings.CheckForUpdates,
+                    // Nunca con un juego abierto ni con el panel (o la cuenta atrás) en pantalla
+                    Busy = () => GameRunningFast() || ConsoleScreen.Current != null,
+                    CheckEveryStart = () => Settings.DiagnosticMode,
+                    T = (es, a) => Loc.T(es, a),
+                    Log = text => Log.Info(text),
+                    // El azul del logo: el verde agua con texto blanco se lee peor
+                    Accent = () => ConsoleScreen.Brand2,
+                    Font = () =>
+                    {
+                        var f = Palette.ChosenFont(Settings.MenuFont, out var fi);
+                        if (f == null && !string.Equals(Settings.MenuFont, "system", StringComparison.OrdinalIgnoreCase))
+                        {
+                            f = Palette.ThemeFont(out fi);
+                        }
+
+                        return f;
+                    },
+                    // Console Overlay comprueba a los 20 s: así no coinciden los dos avisos
+                    StartDelaySeconds = 45
+                });
+                updateNotifier.Start();
+            }
+            catch (Exception e)
+            {
+                Log.Warn("No se pudo iniciar el aviso de versión.", e);
+            }
         }
 
         public override void OnApplicationStopped(OnApplicationStoppedEventArgs args)
         {
+            updateNotifier?.Stop();
             holdTimer?.Dispose();
             badgeInjector?.Stop();
             service.Dispose();
@@ -237,6 +291,10 @@ namespace ConsoleUpdateCenter
         /// <summary>Estilo de las pantallas: color de acento, iconos de botones y tipografía. En el hilo de la interfaz.</summary>
         private Look CreateLook(ImageSource cover = null, ImageSource backdrop = null)
         {
+            // Movimiento del panel según los ajustes (se aplica a todas las pantallas)
+            ConsoleScreen.Animations = Settings.Animations;
+            ConsoleScreen.Reduced = Settings.ReducedMotion;
+
             // Colores propios del plugin (los del logo): se distingue de Console Overlay, que usa los del tema
             FontFamily font = null;
             try
@@ -392,6 +450,68 @@ namespace ConsoleUpdateCenter
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// ¿Hay un menú o una ventana de Playnite delante de la biblioteca (menú principal, opciones del juego, filtros,
+        /// búsqueda, ajustes…)? Ahí Guía no debe tapar nada con el panel.
+        /// </summary>
+        private bool PlayniteMenuOpen(out string where)
+        {
+            where = null;
+            try
+            {
+                var current = PlayniteApi.Dialogs.GetCurrentAppWindow();
+                var main = Application.Current?.MainWindow;
+                if (current != null && main != null && !ReferenceEquals(current, main))
+                {
+                    where = "ventana " + current.GetType().Name;
+                    return true;
+                }
+
+                var focused = Keyboard.FocusedElement as DependencyObject;
+                if (focused == null && main != null)
+                {
+                    focused = FocusManager.GetFocusedElement(main) as DependencyObject;
+                }
+
+                var steps = 0;
+                for (var d = focused; d != null && steps < 40; steps++)
+                {
+                    if (d is Window)
+                    {
+                        break;
+                    }
+
+                    if (d is System.Windows.Controls.Primitives.Popup || d is ContextMenu || d is MenuItem || d is TextBox)
+                    {
+                        where = d.GetType().Name;
+                        return true;
+                    }
+
+                    var name = (d as FrameworkElement)?.Name ?? "";
+                    var type = d.GetType().Name;
+                    foreach (var word in new[] { "Filter", "Search", "Settings", "Dialog", "Popup" })
+                    {
+                        if (type.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0
+                            || name.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            where = type + (name.Length > 0 ? " «" + name + "»" : "");
+                            return true;
+                        }
+                    }
+
+                    d = (d is Visual || d is System.Windows.Media.Media3D.Visual3D)
+                        ? VisualTreeHelper.GetParent(d) ?? LogicalTreeHelper.GetParent(d)
+                        : LogicalTreeHelper.GetParent(d);
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Debug("No se pudo saber si hay un menú abierto: " + e.Message);
+            }
+
+            return false;
         }
 
         private void UpdateToast(bool fromSelection)
@@ -843,8 +963,20 @@ namespace ConsoleUpdateCenter
                     var game = explicitGame ?? (withSelectedGame ? FocusedGame() : null);
                     if (requireGame && game == null)
                     {
-                        Log.Debug("Atajo de mando sin juego con el foco: no se abre Descargas.");
-                        return;
+                        // Pantalla de inicio sin juego con el foco: panel general, salvo que haya un menú de Playnite delante
+                        if (!Settings.OpenOnHome)
+                        {
+                            Log.Debug("Atajo de mando sin juego con el foco: desactivado en ajustes.");
+                            return;
+                        }
+
+                        if (PlayniteMenuOpen(out var where))
+                        {
+                            Log.Debug("Atajo de mando con un menú de Playnite abierto (" + where + "): no se abre Descargas.");
+                            return;
+                        }
+
+                        Log.Debug("Atajo de mando en la pantalla de inicio: Descargas general.");
                     }
 
                     // Con un juego abierto (aunque estés en Playnite), el botón Guía es de Console Overlay
@@ -873,7 +1005,9 @@ namespace ConsoleUpdateCenter
                         UpdateAll = UpdateAll,
                         CheckPlatform = CheckPlatform,
                         Toast = ShowToast,
-                        TranslateNotes = () => Settings.TranslatePatchNotes
+                        TranslateNotes = () => Settings.TranslatePatchNotes,
+                        GameRunning = GameRunningFast,
+                        PauseSteam = PauseSteam
                     };
 
                     var window = new DownloadsWindow(look, service, actions, focus);
@@ -899,6 +1033,37 @@ namespace ConsoleUpdateCenter
         }
 
         private void UpdateAll() => RunCheck(null);
+
+        private void PauseSteam(bool pause)
+        {
+            Task.Run(async () =>
+            {
+                try
+                {
+                    DownloadsWindow.Open?.SetProgressText(pause ? Loc.T("Pausando descargas…") : Loc.T("Reanudando descargas…"));
+                    var r = await service.PauseOrResumeSteamAsync(pause);
+                    if (!r.Ok)
+                    {
+                        ShowToast("triangle-alert", pause ? Loc.T("No se pudo pausar") : Loc.T("No se pudo reanudar"), r.Message);
+                    }
+
+                    // Steam vuelve a abrirse al reanudar: el panel, otra vez al frente
+                    _ = PlayniteApi.MainView.UIDispatcher.BeginInvoke(new Action(() =>
+                    {
+                        var w = DownloadsWindow.Open;
+                        if (w != null)
+                        {
+                            w.Activate();
+                            Native.ForceForeground(new System.Windows.Interop.WindowInteropHelper(w).Handle);
+                        }
+                    }));
+                }
+                catch (Exception e)
+                {
+                    Log.Error("Error al pausar o reanudar.", e);
+                }
+            });
+        }
 
         private void CheckPlatform(UpdatePlatform platform) => RunCheck(platform);
 
@@ -949,6 +1114,14 @@ namespace ConsoleUpdateCenter
             {
                 var name = args.Button.ToString();
                 var pressed = args.State == ControllerInputState.Pressed;
+
+                // Tarjeta de «versión nueva» abierta: el mando es suyo
+                var un = updateNotifier;
+                if (un != null && un.HandleButton(name, pressed))
+                {
+                    CancelHold();
+                    return;
+                }
 
                 lock (holdLock)
                 {

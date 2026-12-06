@@ -57,6 +57,7 @@ namespace ConsoleUpdateCenter.SettingsUI
                 Loc.T("Mantener L1 + R1 a la vez")
             });
             Number(Loc.T("Tiempo de pulsación en milisegundos (opciones «Mantener»)"), "Settings.ShortcutHoldMs");
+            Check(Loc.T("En la pantalla de inicio, sin juego seleccionado, abrir Descargas con todas las descargas"), "Settings.OpenOnHome");
             Note(Loc.T("Elige un botón que tu tema no use: Playnite entrega cada pulsación al tema y a los plugins a la vez. Con mandos Xbox, Windows abre la Xbox Game Bar con el botón Guía (se desactiva en Configuración › Juegos). Si Steam controla el mando, puede quedarse con ese botón."));
             StringCombo(Loc.T("Iconos de botones"), "Settings.ButtonStyle", new[]
             {
@@ -77,9 +78,15 @@ namespace ConsoleUpdateCenter.SettingsUI
                 Opt("nunito", "Nunito"),
                 Opt("system", "Segoe UI")
             });
+            Check(Loc.T("Animaciones del panel"), "Settings.Animations");
+            Check(Loc.T("Movimiento reducido (solo fundidos, sin desplazamientos ni zoom)"), "Settings.ReducedMotion");
             Check(Loc.T("Insignia en las carátulas sin tocar el tema (experimental)"), "Settings.ExperimentalCoverBadges");
             Check(Loc.T("Traducir las notas del parche a tu idioma (si Steam no las tiene traducidas, se usa Google Translate)"), "Settings.TranslatePatchNotes");
             Note(Loc.T("Los cambios de idioma se aplican al reiniciar Playnite. Los idiomas marcados con (beta) son traducciones sin revisar."));
+
+            Header(Loc.T("Versiones nuevas"));
+            Check(Loc.T("Avisar de versiones nuevas de Console Update Center"), "Settings.CheckForUpdates");
+            Note(Loc.T("Comprueba una vez al día en GitHub. No envía datos ni instala nada sin tu confirmación: al aceptar, Playnite muestra su propia ventana de instalación."));
 
             Header(Loc.T("Diagnóstico"));
             Check(Loc.T("Modo diagnóstico (registro detallado en diagnostico.log)"), "Settings.DiagnosticMode");

@@ -29,6 +29,12 @@ namespace ConsoleUpdateCenter.UI
         public Action<UpdatePlatform> CheckPlatform;
         public Action<string, string, string> Toast;
         public Func<bool> TranslateNotes;
+
+        /// <summary>Hay un juego abierto (panel abierto desde Console Overlay): nada que reinicie el launcher.</summary>
+        public Func<bool> GameRunning;
+
+        /// <summary>true = pausar todas las descargas de Steam (cerrarlo); false = reanudarlas (abrirlo).</summary>
+        public Action<bool> PauseSteam;
     }
 
     /// <summary>
@@ -58,6 +64,21 @@ namespace ConsoleUpdateCenter.UI
 
         public static DownloadsWindow Open { get; private set; }
 
+        private bool InGame
+        {
+            get
+            {
+                try
+                {
+                    return actions.GameRunning != null && actions.GameRunning();
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+        }
+
         public DownloadsWindow(Look look, UpdateService service, DownloadsActions actions, GameFocus focusGame) : base(look)
         {
             this.service = service;
@@ -70,6 +91,7 @@ namespace ConsoleUpdateCenter.UI
                 Open = this;
                 service.Changed += OnServiceChanged;
                 Rebuild();
+                service.RequestLive();
                 Log.Debug("Pantalla Descargas abierta" + (focusGame != null ? " con " + focusGame.Name : "") + ".");
             };
             Closed += (_, __) =>
@@ -154,7 +176,7 @@ namespace ConsoleUpdateCenter.UI
         {
             var entries = service.Entries;
             var providers = service.ActiveProviders;
-            var page = new ScreenPage { Title = Loc.T("Descargas"), BigIcon = "download" };
+            var page = new ScreenPage { Title = Loc.T("Descargas"), BigIcon = "download", FixedHeader = true };
             FillSummary(page, entries);
 
             var focusEntry = focusGame != null ? entries.FirstOrDefault(e => e.PlayniteId == focusGame.Id) : null;
@@ -179,8 +201,10 @@ namespace ConsoleUpdateCenter.UI
             }
 
             // Opciones generales
+            var inGame = InGame;
             var options = new ScreenGroup { Title = Loc.T("Opciones"), Horizontal = true };
             var checkable = providers.Where(p => p.CanForceCheck).Select(p => p.DisplayName).ToList();
+            if (!inGame)
             options.Rows.Add(new ScreenRow
             {
                 Key = "updateall",
@@ -192,6 +216,23 @@ namespace ConsoleUpdateCenter.UI
                 Enabled = !service.IsUpdatingAll && checkable.Count > 0,
                 Execute = actions.UpdateAll
             });
+
+            // Pausar / reanudar todas las descargas de Steam (Steam no deja pausar un solo juego desde fuera)
+            var steamPaused = service.SteamPaused;
+            if (!inGame && (steamPaused || service.HasSteamDownloads))
+            {
+                options.Rows.Add(new ScreenRow
+                {
+                    Key = "pausesteam",
+                    Icon = steamPaused ? "play" : "pause",
+                    Text = steamPaused ? Loc.T("Reanudar descargas") : Loc.T("Pausar descargas"),
+                    Desc = steamPaused
+                        ? Loc.T("Abre Steam en silencio y continúa donde iba")
+                        : Loc.T("Cierra Steam y guarda el progreso. Pausa todas las descargas de Steam"),
+                    Enabled = !service.IsUpdatingAll,
+                    Execute = () => actions.PauseSteam?.Invoke(!steamPaused)
+                });
+            }
 
             var armed = service.ArmedPower;
             options.Rows.Add(new ScreenRow
@@ -207,7 +248,7 @@ namespace ConsoleUpdateCenter.UI
             });
 
             var lo = service.LaunchOnlyGames;
-            if (lo.Count > 0)
+            if (lo.Count > 0 && !inGame)
             {
                 options.Rows.Add(new ScreenRow
                 {
@@ -220,6 +261,7 @@ namespace ConsoleUpdateCenter.UI
                 });
             }
 
+            if (!inGame)
             options.Rows.Add(new ScreenRow
             {
                 Key = "launchers",
@@ -231,6 +273,27 @@ namespace ConsoleUpdateCenter.UI
                 Execute = () => Go(Mode.Launchers)
             });
             page.Groups.Add(options);
+
+            // Con un juego abierto (panel abierto desde Console Overlay) no se reinicia ningún launcher
+            if (inGame)
+            {
+                page.Groups.Add(new ScreenGroup
+                {
+                    Rows =
+                    {
+                        new ScreenRow
+                        {
+                            Key = "ingame",
+                            Icon = "info",
+                            Text = Loc.T("Cierra el juego para buscar actualizaciones"),
+                            Desc = Loc.T("Buscar actualizaciones reinicia el launcher, y eso cerraría el juego."),
+                            AlwaysDesc = true,
+                            Info = true,
+                            Enabled = false
+                        }
+                    }
+                });
+            }
 
             // Descargas
             var others = entries.Where(e => focusGame == null || e.PlayniteId != focusGame.Id)
@@ -261,13 +324,19 @@ namespace ConsoleUpdateCenter.UI
             page.AddHint("B", Loc.T("Cerrar"));
             page.AddHint("X", Loc.T("Escanear"));
             page.OnX = () => { Task.Run(() => service.ScanAsync(UpdateService.ScanReason.Manual)); };
-            page.OnY = () => actions.UpdateAll?.Invoke();
+            page.OnY = () =>
+            {
+                if (!InGame)
+                {
+                    actions.UpdateAll?.Invoke();
+                }
+            };
 
             if (firstBuild)
             {
                 page.FocusKey = focusGame != null
                     ? page.Groups.SelectMany(g => g.Rows).FirstOrDefault(r => r.Enabled && r.Key.StartsWith("this|"))?.Key
-                    : others.Count > 0 ? "game|" + others[0].Key : "updateall";
+                    : others.Count > 0 ? "game|" + others[0].Key : inGame ? "power" : "updateall";
             }
 
             return page;
@@ -286,6 +355,11 @@ namespace ConsoleUpdateCenter.UI
                 {
                     page.AddChip(speed);
                 }
+            }
+
+            if (service.SteamPaused)
+            {
+                page.AddChip(Loc.T("Steam en pausa"), Look.MidBrush);
             }
 
             if (entries.Any(e => e.NoSpace))
@@ -379,8 +453,9 @@ namespace ConsoleUpdateCenter.UI
 
             var platform = provider.Platform;
             var isSteam = platform == UpdatePlatform.Steam && !string.IsNullOrEmpty(focusGame.GameId);
+            var inGame = InGame;
 
-            if (provider.CanForceCheck)
+            if (provider.CanForceCheck && !inGame)
             {
                 rows.Add(new ScreenRow
                 {
@@ -396,6 +471,20 @@ namespace ConsoleUpdateCenter.UI
             if (isSteam)
             {
                 var appId = focusGame.GameId;
+                var entry = service.Entries.FirstOrDefault(e => e.Platform == UpdatePlatform.Steam && e.GameId == appId);
+                if (entry != null && (entry.Status == UpdateStatus.Downloading || entry.Status == UpdateStatus.Paused))
+                {
+                    rows.Add(new ScreenRow
+                    {
+                        Key = "this|manage",
+                        Icon = entry.Status == UpdateStatus.Paused ? "play" : "pause",
+                        Color = Look.PlatformColor(UpdatePlatform.Steam),
+                        Text = Loc.T("Gestionar en Steam"),
+                        Desc = Loc.T("Pausa, reanuda u ordena esta descarga en Steam (Big Picture)"),
+                        Execute = SteamProvider.OpenBigPictureDownloads
+                    });
+                }
+
                 rows.Add(new ScreenRow
                 {
                     Key = "this|notes",
@@ -405,7 +494,7 @@ namespace ConsoleUpdateCenter.UI
                     Execute = ShowNotes
                 });
 
-                if (service.IsLaunchOnly(appId))
+                if (service.IsLaunchOnly(appId) && !inGame)
                 {
                     rows.Add(new ScreenRow
                     {
@@ -418,6 +507,7 @@ namespace ConsoleUpdateCenter.UI
                     });
                 }
 
+                if (!inGame)
                 rows.Add(new ScreenRow
                 {
                     Key = "this|validate",
@@ -428,6 +518,8 @@ namespace ConsoleUpdateCenter.UI
                 });
             }
 
+            // Con un juego abierto, abrir el launcher lo pondría encima del juego y del overlay
+            if (!inGame)
             rows.Add(new ScreenRow
             {
                 Key = "this|open",

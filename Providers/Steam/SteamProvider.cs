@@ -34,6 +34,14 @@ namespace ConsoleUpdateCenter.Providers.Steam
                     continue;
                 }
 
+                // Descargando: progreso y velocidad en directo (el .acf solo se actualiza al parar o terminar)
+                long done = state.BytesDownloaded;
+                double rate = -1;
+                if (state.IsDownloading)
+                {
+                    done = LiveBytesDone(state.AppId, state.BytesDownloaded, state.BytesToDownload, out rate);
+                }
+
                 result.Add(new UpdateEntry
                 {
                     Platform = Platform,
@@ -41,7 +49,8 @@ namespace ConsoleUpdateCenter.Providers.Steam
                     Name = state.Name,
                     Status = state.Status,
                     BytesTotal = state.BytesToDownload,
-                    BytesDone = state.BytesDownloaded,
+                    BytesDone = done,
+                    LauncherRate = rate,
                     LibraryFolder = state.LibraryFolder
                 });
 
@@ -53,6 +62,63 @@ namespace ConsoleUpdateCenter.Providers.Steam
         }
 
         public bool IsBusy() => Scan().Any(e => e.Status == UpdateStatus.Downloading);
+
+        #region Progreso en directo
+
+        // Steam solo escribe BytesDownloaded en el .acf al parar o terminar, así que el porcentaje se quedaba congelado
+        // (p. ej. en el 6 %) y saltaba de golpe a «actualizado». La carpeta steamapps\downloading tampoco sirve: Steam reserva
+        // el tamaño completo de los archivos nada más empezar. Se estima con logs\content_log.txt (inicio + velocidad real).
+        private readonly Dictionary<string, Tuple<long, long>> liveMax = new Dictionary<string, Tuple<long, long>>();
+        private SteamContentLog contentLog;
+
+        /// <summary>
+        /// Bytes descargados en directo: el mayor entre el .acf y la estimación del registro de Steam, sin retroceder
+        /// y sin llegar al 100 % antes de que Steam dé la descarga por terminada. <paramref name="rate"/>: bytes/s (0 = no se sabe).
+        /// </summary>
+        public long LiveBytesDone(string appId, long acfDone, long total, out double rate)
+        {
+            rate = -1;
+            long best = Math.Max(0, acfDone);
+            try
+            {
+                if (total > 0 && !string.IsNullOrEmpty(appId))
+                {
+                    if (contentLog == null)
+                    {
+                        contentLog = new SteamContentLog(library.SteamPath);
+                    }
+
+                    var live = contentLog.Estimate(appId);
+                    if (live != null)
+                    {
+                        rate = live.BytesPerSecond;
+                        if (live.Bytes > best)
+                        {
+                            best = Math.Min(live.Bytes, Math.Max(0, total - 1));
+                        }
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Debug("Progreso en directo de Steam no disponible: " + e.Message);
+            }
+
+            lock (liveMax)
+            {
+                // No retroceder mientras sea la misma descarga (mismo tamaño total)
+                if (liveMax.TryGetValue(appId ?? "", out var prev) && prev.Item1 == total && prev.Item2 > best)
+                {
+                    best = prev.Item2;
+                }
+
+                liveMax[appId ?? ""] = Tuple.Create(total, best);
+            }
+
+            return best;
+        }
+
+        #endregion
 
         public LauncherActionResult ForceCheck(CancellationToken token)
         {
@@ -109,6 +175,59 @@ namespace ConsoleUpdateCenter.Providers.Steam
         }
 
         public void OpenUpdatesPage() => ProcessTools.OpenUri("steam://nav/downloads");
+
+        /// <summary>Descargas de Steam en Big Picture, donde se pausa o se ordena cada juego con el mando.</summary>
+        public static void OpenBigPictureDownloads() => ProcessTools.OpenUri("steam://open/bigpicture/downloads");
+
+        public bool IsSteamRunning => ProcessTools.IsRunning("steam");
+
+        /// <summary>
+        /// Pausa todas las descargas de Steam cerrándolo con normalidad (Steam guarda el progreso). Steam no permite
+        /// pausar un solo juego desde fuera: para eso está «Gestionar en Steam».
+        /// </summary>
+        public LauncherActionResult PauseAll(CancellationToken token)
+        {
+            if (SteamLibrary.GetRunningAppId() != 0)
+            {
+                return LauncherActionResult.Skipped(Loc.T("Steam: hay un juego abierto."));
+            }
+
+            if (string.IsNullOrEmpty(library.SteamExe) || !File.Exists(library.SteamExe))
+            {
+                return LauncherActionResult.Skipped(Loc.T("Steam: no se encontró steam.exe."));
+            }
+
+            if (!IsSteamRunning)
+            {
+                return LauncherActionResult.Done(Loc.T("Descargas de Steam en pausa"));
+            }
+
+            Log.Info("Steam: cerrando para pausar las descargas (-shutdown).");
+            ProcessTools.Start(library.SteamExe, "-shutdown");
+            if (!ProcessTools.WaitForExit(TimeSpan.FromSeconds(60), token, "steam"))
+            {
+                return LauncherActionResult.Skipped(Loc.T("Steam: no se cerró a tiempo."));
+            }
+
+            return LauncherActionResult.Done(Loc.T("Descargas de Steam en pausa"));
+        }
+
+        /// <summary>Reanuda las descargas: abre Steam en silencio y continúa donde iba.</summary>
+        public LauncherActionResult ResumeAll()
+        {
+            if (string.IsNullOrEmpty(library.SteamExe) || !File.Exists(library.SteamExe))
+            {
+                return LauncherActionResult.Skipped(Loc.T("Steam: no se encontró steam.exe."));
+            }
+
+            if (!IsSteamRunning)
+            {
+                Log.Info("Steam: iniciando para reanudar las descargas (-silent).");
+                ProcessTools.Start(library.SteamExe, "-silent");
+            }
+
+            return LauncherActionResult.Done(Loc.T("Descargas de Steam reanudadas"));
+        }
 
         public static void Validate(string appId) => ProcessTools.OpenUri("steam://validate/" + appId);
 

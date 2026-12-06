@@ -12,17 +12,19 @@ Made by the author of [Console Overlay](https://github.com/galcn10/ConsoleOverla
 
 ## Features
 
-- **Downloads panel** (press the **Guide** button on the home screen): a glass side panel, like a console's control center, with Playnite dimmed behind it. Pending updates, progress bars, speed and time left, and one action to make every launcher check for updates.
-- **Opens on the game you're on**: if a cover or game page has the focus, the panel starts with that game; from the hub or menus it shows all downloads.
-- **Per-game sheet**: status, size, *Check for update*, *Patch notes* (Steam), *Verify files* (Steam) and a shortcut to the game's launcher.
+- **Downloads panel** (press the **Guide** button outside games): a glass side panel, like a console's control center, with Playnite dimmed behind it. Pending updates, live progress bars, speed and time left, and one action to make every launcher check for updates.
+- **Opens on the game you're on**: if a cover or game page has the focus, the panel starts with that game; on the home screen with no game selected it shows every download.
+- **Per-game sheet**: status, size, *Check for update*, *Patch notes* (Steam), *Verify files* (Steam), *Manage in Steam* while it downloads and a shortcut to the game's launcher.
+- **Live Steam progress** while the panel is open, and **pause / resume** of every Steam download in one press.
 - **Patch notes in your language**: the official Steam translation when the studio published one, otherwise Google Translate (can be turned off).
 - **Works with any theme**: a glass notice appears when you select a game with an update. Nothing to edit in your theme.
 - **"Update complete" notices**, like on a console. If you're playing, they wait until you're back.
 - **Ask before launching** a game with a pending update: *Update first* / *Play anyway*.
 - **Shut down or sleep when downloads finish**, with a cancellable countdown.
+- **New version notice**: once a day it checks GitHub and offers *Download and install* (Playnite shows its own install prompt).
 - **Low disk space warning** when an update won't fit on the game's drive.
 - **Fix "only update when launched"**: switch those Steam games to *Always keep this game updated* in one step (a backup of each setting is kept).
-- Its own look (the logo's teal-to-blue colors) so it never gets confused with Console Overlay, button icons that match your controller (Xbox, PlayStation, Nintendo), and 15 languages.
+- Its own look (the logo's teal-to-blue colors) with the same motion as Console Overlay 1.4.0 (sliding pill, soft zoom, *Reduced motion* setting), button icons that match your controller (Xbox, PlayStation, Nintendo), and 15 languages.
 
 ## Platforms
 
@@ -37,8 +39,8 @@ The plugin never downloads patches by itself: it always lets each launcher do it
 
 ## Controller
 
-- **Guide** (PS / Xbox button) on a game (its cover or its page) opens the Downloads panel for that game. On the hub or in menus it does nothing; the full panel is in the main menu.
-- While a game is open it never reacts, even if you went back to Playnite with Console Overlay: there, Guide returns to the game.
+- **Guide** (PS / Xbox button) on a game (its cover or its page) opens the Downloads panel for that game. On the home screen with no game selected it opens the panel with every download. With a Playnite menu, search or settings open it does nothing.
+- While a game is open it never reacts, even if you went back to Playnite with Console Overlay: there, Guide returns to the game. From Console Overlay's menu, **Start** opens Downloads on top of it; with a game running, actions that would restart the launcher are hidden.
 - You can choose another button in the settings (hold R3, L3, Select, Guide, or L1 + R1).
 
 **Heads-up**
@@ -91,19 +93,23 @@ Because it acts on other programs, here is exactly what it does:
 | Detect Epic downloads | Reads (read-only) the launcher's `.item` manifests | Unfinished downloads |
 | Check for updates | Closes the launcher normally and reopens it quietly (`steam -shutdown` / `-silent`, Epic `-silent`, GOG Galaxy minimized) | Let the launcher check and download |
 | Verify files | Opens `steam://validate/<appid>` | Steam does it, not the plugin |
+| Live progress | Reads (read-only) Steam's `logs\content_log.txt`: start of the download and download rate | Progress and speed that don't look stuck |
+| Pause / resume downloads | Closes Steam normally (`-shutdown`) and opens it quietly again (`-silent`) | Only when you choose it |
 | "Always keep this game updated" | Changes `AutoUpdateBehavior` in the `.acf` of the games you choose, with Steam closed and a backup first | Fix "only update when launched" |
 | Patch notes | Queries Steam's public events API | Show the patch notes |
 | Translation | Sends the patch-notes text to Google Translate, only when there is no official translation and the option is on | Read them in your language |
+| New version notice | Reads `installer.yaml` from this repository once a day; downloads the `.pext` only if you choose *Download and install* | Update without the add-on browser (it can be turned off) |
 | Tags | Adds the tag you configure to games with an update (off by default) | Filter in Playnite |
 | Shut down / sleep | `shutdown /s` or the standard suspend call, after a countdown you can cancel | Only if you choose it in the panel |
 
-It does not download patches, collect data, modify game files, or send anything other than the two queries above. Everything it stores lives in its data folder.
+It does not download patches, collect data, modify game files, or send anything other than the queries above. Everything it stores lives in its data folder.
 
 ## Known limitations
 
 - GOG Galaxy and Xbox / Microsoft Store don't expose their update status: the plugin can only ask the launcher to check.
 - Epic only shows downloads that have already started.
 - Checking for updates requires restarting the launcher; while a game is open the plugin won't do it and asks you to close the game first.
+- Steam can't pause a single game from outside: *Pause downloads* pauses all of them; use *Manage in Steam* for one game.
 - Patch notes depend on what each studio publishes on Steam.
 
 ## Build from source

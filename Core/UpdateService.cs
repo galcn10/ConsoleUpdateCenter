@@ -42,6 +42,10 @@ namespace ConsoleUpdateCenter.Core
         private Timer debounceTimer;
         private Timer periodicTimer;
         private Timer fastTimer;
+        private Timer liveTimer;
+
+        /// <summary>El panel de Descargas está en pantalla: el progreso de Steam se refresca cada 2,5 s.</summary>
+        public Func<bool> PanelOpen { get; set; }
         private HashSet<string> lastNotifiedKeys = new HashSet<string>();
         private List<UpdateEntry> entries = new List<UpdateEntry>();
         private HashSet<Guid> pendingPlayniteIds = new HashSet<Guid>();
@@ -71,6 +75,32 @@ namespace ConsoleUpdateCenter.Core
 
         public DateTime? LastScan { get; private set; }
         public bool IsUpdatingAll => updatingAll;
+
+        private volatile bool steamPausedByUs;
+
+        /// <summary>Las descargas de Steam están en pausa porque el plugin cerró Steam (y sigue cerrado).</summary>
+        public bool SteamPaused
+        {
+            get
+            {
+                if (!steamPausedByUs)
+                {
+                    return false;
+                }
+
+                if (steam.IsSteamRunning)
+                {
+                    steamPausedByUs = false; // alguien volvió a abrir Steam: ya no está en pausa
+                    return false;
+                }
+
+                return true;
+            }
+        }
+
+        /// <summary>Hay descargas de Steam en curso o en pausa (para mostrar Pausar / Reanudar).</summary>
+        public bool HasSteamDownloads => Entries.Any(e => e.Platform == UpdatePlatform.Steam
+                                                          && (e.Status == UpdateStatus.Downloading || e.Status == UpdateStatus.Paused));
         public bool IsScanning => scanLock.CurrentCount == 0;
         public PowerAction ArmedPower => armed;
 
@@ -176,6 +206,7 @@ namespace ConsoleUpdateCenter.Core
             debounceTimer = new Timer(_ => Fire(() => ScanAsync(ScanReason.FileChange)), null, Timeout.Infinite, Timeout.Infinite);
             fastTimer = new Timer(_ => Fire(() => ScanAsync(ScanReason.Progress)), null, Timeout.Infinite, Timeout.Infinite);
             periodicTimer = new Timer(_ => Fire(() => ScanAsync(ScanReason.Periodic)), null, Timeout.Infinite, Timeout.Infinite);
+            liveTimer = new Timer(_ => LiveTick(), null, Timeout.Infinite, Timeout.Infinite);
 
             RestartWatchers();
             ApplyPeriodic();
@@ -206,6 +237,7 @@ namespace ConsoleUpdateCenter.Core
             cts.Cancel();
             debounceTimer?.Dispose();
             fastTimer?.Dispose();
+            liveTimer?.Dispose();
             periodicTimer?.Dispose();
             StopWatchers();
         }
@@ -322,6 +354,10 @@ namespace ConsoleUpdateCenter.Core
                 // Con descargas (o apagado programado), refrescar a menudo para el progreso
                 var fast = downloading || armed != PowerAction.None;
                 fastTimer?.Change(fast ? TimeSpan.FromSeconds(10) : Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                if (downloading && PanelOpen != null && PanelOpen())
+                {
+                    RequestLive();
+                }
 
                 Notify(found, reason);
                 WriteStatusFile(found);
@@ -357,6 +393,113 @@ namespace ConsoleUpdateCenter.Core
             }
         }
 
+        /// <summary>Velocidad (media móvil) a partir de los bytes de la vez anterior. Hay que llamarla con el candado de speeds.</summary>
+        private void UpdateSpeed(UpdateEntry e, DateTime now)
+        {
+            if (e.BytesTotal <= 0)
+            {
+                return;
+            }
+
+            // La velocidad que da el launcher es mejor que la calculada (se sigue guardando la muestra). Con 0 el launcher
+            // está instalando lo descargado: sin velocidad (si no, el salto final del porcentaje daba una velocidad falsa).
+            if (e.LauncherRate >= 0)
+            {
+                speeds[e.Key] = Tuple.Create(e.BytesDone, now, e.LauncherRate);
+                e.BytesPerSecond = e.LauncherRate;
+                return;
+            }
+
+            if (speeds.TryGetValue(e.Key, out var prev))
+            {
+                var delta = e.BytesDone - prev.Item1;
+                var secs = (now - prev.Item2).TotalSeconds;
+                if (delta > 0 && secs > 0.5)
+                {
+                    var inst = delta / secs;
+                    var speed = prev.Item3 <= 0 ? inst : prev.Item3 * 0.6 + inst * 0.4;
+                    speeds[e.Key] = Tuple.Create(e.BytesDone, now, speed);
+                    e.BytesPerSecond = speed;
+                }
+                else if (delta < 0)
+                {
+                    speeds[e.Key] = Tuple.Create(e.BytesDone, now, 0.0);
+                }
+                else
+                {
+                    // Sin bytes nuevos desde la última medida: se mantiene la última velocidad un rato
+                    e.BytesPerSecond = e.Status == UpdateStatus.Downloading && secs < 90 ? prev.Item3 : 0;
+                }
+            }
+            else
+            {
+                speeds[e.Key] = Tuple.Create(e.BytesDone, now, 0.0);
+            }
+        }
+
+        /// <summary>Con el panel abierto: vuelve a medir solo las descargas de Steam en curso (sin escaneo completo).</summary>
+        public void RequestLive()
+        {
+            liveTimer?.Change(TimeSpan.FromMilliseconds(800), Timeout.InfiniteTimeSpan);
+        }
+
+        private void LiveTick()
+        {
+            if (cts.IsCancellationRequested)
+            {
+                return;
+            }
+
+            try
+            {
+                var open = PanelOpen != null && PanelOpen();
+                List<UpdateEntry> list;
+                lock (stateLock)
+                {
+                    list = entries;
+                }
+
+                var downloading = (list ?? new List<UpdateEntry>())
+                    .Where(e => e.Platform == UpdatePlatform.Steam && e.Status == UpdateStatus.Downloading && !string.IsNullOrEmpty(e.LibraryFolder))
+                    .ToList();
+                if (!open || downloading.Count == 0)
+                {
+                    return; // se reactiva al abrir el panel o en el siguiente escaneo con descargas
+                }
+
+                var changed = false;
+                var now = DateTime.Now;
+                lock (speeds)
+                {
+                    foreach (var e in downloading)
+                    {
+                        var bytes = steam.LiveBytesDone(e.GameId, e.BytesDone, e.BytesTotal, out var rate);
+                        var before = e.BytesPerSecond;
+                        e.LauncherRate = rate;
+                        if (bytes > e.BytesDone)
+                        {
+                            e.BytesDone = bytes;
+                            changed = true;
+                        }
+
+                        UpdateSpeed(e, now);
+                        changed |= Math.Abs(before - e.BytesPerSecond) > 1;
+                    }
+                }
+
+                if (changed)
+                {
+                    Raise(() => Changed?.Invoke(this, EventArgs.Empty));
+                }
+
+                liveTimer?.Change(TimeSpan.FromMilliseconds(2500), Timeout.InfiniteTimeSpan);
+            }
+            catch (Exception e)
+            {
+                Log.Warn("Error midiendo el progreso en directo.", e);
+            }
+        }
+
         private void ApplySpeedAndSpace(List<UpdateEntry> found)
         {
             var now = DateTime.Now;
@@ -365,34 +508,7 @@ namespace ConsoleUpdateCenter.Core
             {
                 foreach (var e in found)
                 {
-                    if (e.BytesTotal > 0)
-                    {
-                        if (speeds.TryGetValue(e.Key, out var prev))
-                        {
-                            var delta = e.BytesDone - prev.Item1;
-                            var secs = (now - prev.Item2).TotalSeconds;
-                            if (delta > 0 && secs > 0.5)
-                            {
-                                var inst = delta / secs;
-                                var speed = prev.Item3 <= 0 ? inst : prev.Item3 * 0.6 + inst * 0.4;
-                                speeds[e.Key] = Tuple.Create(e.BytesDone, now, speed);
-                                e.BytesPerSecond = speed;
-                            }
-                            else if (delta < 0)
-                            {
-                                speeds[e.Key] = Tuple.Create(e.BytesDone, now, 0.0);
-                            }
-                            else
-                            {
-                                // Steam no reescribe el manifiesto a cada momento: se mantiene la última velocidad un rato
-                                e.BytesPerSecond = e.Status == UpdateStatus.Downloading && secs < 90 ? prev.Item3 : 0;
-                            }
-                        }
-                        else
-                        {
-                            speeds[e.Key] = Tuple.Create(e.BytesDone, now, 0.0);
-                        }
-                    }
+                    UpdateSpeed(e, now);
 
                     if (!string.IsNullOrEmpty(e.LibraryFolder))
                     {
@@ -705,6 +821,55 @@ namespace ConsoleUpdateCenter.Core
         }
 
         /// <summary>Cambia los juegos de Steam a «Mantener siempre actualizado». Devuelve cuántos.</summary>
+        /// <summary>Pausa (cierra Steam) o reanuda (lo abre en silencio) todas las descargas de Steam.</summary>
+        public async Task<LauncherActionResult> PauseOrResumeSteamAsync(bool pause)
+        {
+            if (updatingAll)
+            {
+                return LauncherActionResult.Skipped(Loc.T("Comprobando…"));
+            }
+
+            if (IsAnyGameRunning())
+            {
+                return LauncherActionResult.Skipped(Loc.T("Hay un juego abierto. Ciérralo antes de buscar actualizaciones."));
+            }
+
+            updatingAll = true;
+            Raise(() => Changed?.Invoke(this, EventArgs.Empty));
+            LauncherActionResult r;
+            try
+            {
+                r = await Task.Run(() => pause ? steam.PauseAll(cts.Token) : steam.ResumeAll()).ConfigureAwait(false);
+                Log.Info(r.Message);
+                if (r.Ok)
+                {
+                    steamPausedByUs = pause;
+                }
+
+                if (!pause)
+                {
+                    FocusPlaynite();
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Error("Error al pausar o reanudar Steam.", e);
+                r = LauncherActionResult.Skipped("Steam: " + e.Message);
+            }
+            finally
+            {
+                updatingAll = false;
+            }
+
+            if (!pause)
+            {
+                FollowUpScans();
+            }
+
+            Raise(() => Changed?.Invoke(this, EventArgs.Empty));
+            return r;
+        }
+
         public async Task<int> KeepSteamGamesUpdatedAsync(IEnumerable<SteamProvider.LaunchOnlyGame> games)
         {
             if (IsAnyGameRunning() || updatingAll)
