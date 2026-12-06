@@ -1,0 +1,13 @@
+AddonId: galcn10_ConsoleUpdateCenter
+Packages:
+  - Version: 1.1.0
+    RequiredApiVersion: 6.15.0
+    ReleaseDate: 2026-12-06
+    PackageUrl: https://github.com/galcn10/ConsoleUpdateCenter/releases/download/v1.1.0/galcn10_ConsoleUpdateCenter_1_1_0.pext
+    Changelog:
+      - Guide on the home screen opens Downloads with every download (nothing happens with a Playnite menu open or a game running).
+      - Live Steam progress while the panel is open, instead of a percentage that looked stuck.
+      - Pause and resume Steam downloads, and "Manage in Steam" for a single game.
+      - Opened from a game (Console Overlay), actions that would restart the launcher are hidden.
+      - New version notice with download and install in one press.
+      - Look matching Console Overlay 1.4.0 (sliding pill, soft zoom, staggered entrance, reduced motion).
